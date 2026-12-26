@@ -254,3 +254,4 @@ input:not([type=checkbox]):not([type=radio]),select,textarea{color:var(--foregro
 .detected-printers li:last-child{border-bottom:0;padding-bottom:0}
 .detected-printers .muted{margin-top:0;font-size:13px}
 .detected-printers .admin-form{margin:0}
+.setup-code{white-space:pre-wrap;overflow:auto;margin-top:12px;padding:13px;border:1px solid var(--line);border-radius:9px;background:#211b2d;color:#f8f5ff;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}

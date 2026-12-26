@@ -116,12 +116,16 @@ export default async function Section({params,searchParams}:{params:Promise<{sec
     ]);
     check(shop.error);check(agentRows.error);check(auditRows.error);
     const agents=agentRows.data as Agent[], audits=auditRows.data as Audit[];
+    const supabaseHost=process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/^https?:\/\//,"").replace(/\/$/,"")||"your-project-ref.supabase.co";
+    const windowsCommand=`Set-ExecutionPolicy -Scope Process Bypass
+.\install-windows.ps1 -BackendUrl "${process.env.NEXT_PUBLIC_SITE_URL||"https://quickprint-delta.vercel.app"}" -StorageHost "${supabaseHost}" -Token "TOKEN_FROM_ADMIN" -PrinterName "Epson L3216"`;
     view=<div className="admin-stack"><Card><h3>Shop and order fees</h3><ShopForm shop={shop.data as Shop} owner={owner}/></Card>
       <Card><h3>Local print agents</h3>
         {agents.length?<div className="agent-list">{agents.map(agent=><div key={agent.id}><div><strong>{agent.name}</strong><p className="muted">Last seen {agent.last_seen_at?dateTime.format(new Date(agent.last_seen_at)):"never"}</p></div>
           <Status value={!agent.enabled?"revoked":isLive(agent.last_seen_at)?"online":"offline"}/>{owner&&agent.enabled&&<AdminForm action="revoke_agent" id={agent.id} label="Revoke" variant="danger"/>}</div>)}</div>:<Empty>No print agents registered.</Empty>}
         {owner&&<AdminForm action="agent" label="Create agent token"><label>Agent name<input name="name" placeholder="Shop MacBook" required maxLength={120}/></label></AdminForm>}
       </Card>
+      <Card><h3>Connect a Windows PC</h3><p className="muted">Install the Epson driver first, create an agent token above, then run this command from the downloaded <code>print-agent</code> folder in PowerShell. Replace <code>TOKEN_FROM_ADMIN</code> with the one-time token.</p><pre className="setup-code">{windowsCommand}</pre></Card>
       <Card><h3>Audit log</h3><AuditTable rows={audits.slice(0,PAGE)}/><Pager path="/admin/settings" page={page} more={audits.length>PAGE} values={{}}/></Card>
     </div>;
   }
