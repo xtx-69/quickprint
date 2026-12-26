@@ -1,10 +1,10 @@
-$ErrorActionPreference = "Stop"
 param(
   [Parameter(Mandatory = $true)][string]$BackendUrl,
   [Parameter(Mandatory = $true)][string]$StorageHost,
   [Parameter(Mandatory = $true)][string]$Token,
   [string]$PrinterName = ""
 )
+$ErrorActionPreference = "Stop"
 if ($Token.Length -ne 43) { throw "The agent token must be copied exactly from QuickPrint Admin." }
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not (Get-Command py -ErrorAction SilentlyContinue)) { throw "Install Python 3.11 or newer from python.org first." }
