@@ -17,7 +17,7 @@ export function AdminForm({children,action,id,event,label="Save changes",variant
       '$root = Join-Path $env:USERPROFILE "QuickPrint"',
       'New-Item -ItemType Directory -Force $root | Out-Null',
       '$zip = Join-Path $env:TEMP "quickprint-main.zip"',
-      'Invoke-WebRequest "https://github.com/xtx-69/quickprint/archive/refs/heads/main.zip" -OutFile $zip',
+      'if (Get-Command Invoke-WebRequest -ErrorAction SilentlyContinue) { Invoke-WebRequest "https://github.com/xtx-69/quickprint/archive/refs/heads/main.zip" -OutFile $zip } else { (New-Object Net.WebClient).DownloadFile("https://github.com/xtx-69/quickprint/archive/refs/heads/main.zip", $zip) }',
       'Expand-Archive $zip -DestinationPath $root -Force',
       '$agent = Join-Path $root "quickprint-main\print-agent"',
       `& powershell -ExecutionPolicy Bypass -File (Join-Path $agent "install-windows.ps1") -BackendUrl "${windowsSetup.backendUrl}" -StorageHost "${windowsSetup.storageHost}" -Token "${state.token}" -PrinterName "${windowsSetup.printerName}"`,
