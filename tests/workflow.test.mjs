@@ -96,6 +96,10 @@ test("migrations enforce checkout pricing, tenant access, payments and safe job 
     assert.equal(await rpc("qp_agent_claim",[agent]),null);
     await assert.rejects(rpc("qp_admin_order",[operator,order.id,"approve",""]),/Order not found/);
     await assert.rejects(rpc("qp_admin_order",[owner,order.id,"start",""]),/unavailable/);
+    await assert.rejects(rpc("qp_approve_and_print",[operator,order.id,""]),/Order not found/);
+    await assert.rejects(rpc("qp_approve_and_print",[owner,order.id,""]),/Verify UPI/);
+    assert.equal((await one("select status from orders where id=$1",[order.id])).status,"awaiting_approval");
+    assert.equal((await one("select count(*)::int as count from print_jobs where order_id=$1",[order.id])).count,0);
     await rpc("qp_admin_order",[owner,order.id,"approve",""]);
     await assert.rejects(rpc("qp_admin_order",[owner,order.id,"start",""]),/Verify UPI/);
     await rpc("qp_admin_payment",[owner,pay.id,"paid","Verified in bank"]);
@@ -117,8 +121,15 @@ test("migrations enforce checkout pricing, tenant access, payments and safe job 
     await rpc("qp_admin_order",[owner,order.id,"ready",""]);
     await rpc("qp_admin_order",[owner,order.id,"completed",""]);
     assert.equal((await one("select status from orders where id=$1",[order.id])).status,"completed");
-    await rpc("qp_admin_order",[owner,cashOrder,"approve",""]);
-    await rpc("qp_admin_order",[owner,cashOrder,"start",""]);
+    await db.query("update printers set enabled=false where id=$1",[printer]);
+    await assert.rejects(rpc("qp_approve_and_print",[owner,cashOrder,""]),/Enable the selected printer/);
+    assert.equal((await one("select status from orders where id=$1",[cashOrder])).status,"awaiting_approval");
+    await db.query("update printers set enabled=true where id=$1",[printer]);
+    await rpc("qp_approve_and_print",[owner,cashOrder,""]);
+    assert.equal((await one("select status from orders where id=$1",[cashOrder])).status,"approved");
+    assert.equal((await one("select status from print_jobs where order_id=$1",[cashOrder])).status,"queued");
+    await assert.rejects(rpc("qp_approve_and_print",[owner,cashOrder,""]),/unavailable/);
+    assert.equal((await one("select count(*)::int as count from print_jobs where order_id=$1",[cashOrder])).count,1);
     const interrupted=await rpc("qp_agent_claim",[agent]);
     await rpc("qp_agent_event",[agent,interrupted.id,interrupted.lease,"dispatch",null,""]);
     await rpc("qp_agent_event",[agent,interrupted.id,interrupted.lease,"fail",null,"Unknown CUPS result"]);

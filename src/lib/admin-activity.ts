@@ -1,13 +1,17 @@
 import type { DetectedPrinter, PrinterState } from "./spec";
 
 export type AdminPrinterState=PrinterState|"disabled"|"agent_offline"|"unassigned";
-export type ApprovalOrder={id:string;reference:string;amount:number;page_count:number;printer_id:string};
+export type ApprovalOrder={id:string;reference:string;amount:number;page_count:number;printer_id:string;can_print:boolean};
 export type AdminActivitySnapshot={
   orders:ApprovalOrder[];
   pendingCount:number;
   printers:{id:string;name:string;state:AdminPrinterState}[];
   detected:(DetectedPrinter&{agentId:string;agentName:string})[];
 };
+
+export function canQueuePrint(paymentStatus:string|null|undefined) {
+  return paymentStatus==="paid"||paymentStatus==="cash_pending"||paymentStatus==="cash_received";
+}
 
 export const connectionLabels:Record<AdminPrinterState,string>={
   ready:"Online",busy:"Printing",paper_jam:"Paper jam",out_of_paper:"Out of paper",

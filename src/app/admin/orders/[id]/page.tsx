@@ -6,6 +6,7 @@ import { AdminFrame } from "@/components/admin-frame";
 import { AdminForm } from "@/components/admin-form";
 import { PaymentCard, QueueTable, Status } from "@/components/admin-views";
 import { Card } from "@/components/ui/card";
+import { canQueuePrint } from "@/lib/admin-activity";
 import { dateTime,requireAdmin,staleJob,type Order,type Job,type PaymentRow } from "@/lib/admin";
 import { check,serviceDb } from "@/lib/server";
 import { human,money } from "@/lib/utils";
@@ -28,7 +29,8 @@ export default async function OrderDetails({params}:{params:Promise<{id:string}>
   check(documents.error);check(payment.error);check(jobs.error);
   const rows=jobs.data as unknown as Job[], job=rows[0], pay=payment.data as PaymentRow;
   const active=["submitted","awaiting_approval"].includes(order.status);
-  const canStart=order.status==="approved"&&["paid","cash_pending","cash_received"].includes(pay.status);
+  const paymentAllowsPrint=canQueuePrint(pay.status);
+  const canStart=order.status==="approved"&&paymentAllowsPrint;
   const canCancel=(active||["approved","printing"].includes(order.status))&&(!job||job.status==="queued"||
     (job.status==="processing"&&!job.dispatch_started_at)||(job.status==="failed"&&job.retry_safe));
   const reconcile=job?.dispatch_started_at&&!job.retry_safe&&(job.status==="failed"||
@@ -57,14 +59,18 @@ export default async function OrderDetails({params}:{params:Promise<{id:string}>
       <a className="text-action" href={`/api/admin/files/${file.id}`} target="_blank" rel="noreferrer">Preview <ExternalLink size={15}/></a>
     </li>)}</ul></Card>
     <Card><h3>Print actions</h3><div className="action-row">
-      {active&&<><AdminForm action="order" id={id} event="approve" label="Approve"/><AdminForm action="order" id={id} event="reject" label="Reject" variant="danger"/></>}
+      {active&&<>
+        {paymentAllowsPrint&&<AdminForm action="order" id={id} event="approve_and_print" label="Approve & Print"/>}
+        <AdminForm action="order" id={id} event="approve" label="Approve only" variant="secondary"/>
+        <AdminForm action="order" id={id} event="reject" label="Reject" variant="danger"/>
+      </>}
       {canStart&&!job&&<AdminForm action="order" id={id} event="start" label="Start printing"/>}
       {canStart&&job?.status==="failed"&&job.retry_safe&&<AdminForm action="order" id={id} event="retry" label="Retry failed job"/>}
       {canCancel&&<AdminForm action="order" id={id} event="cancel" label="Cancel order" variant="danger"/>}
       {order.status==="printing"&&job?.status==="completed"&&<AdminForm action="order" id={id} event="ready" label="Mark ready for collection"/>}
       {order.status==="ready_for_collection"&&["paid","cash_received"].includes(pay.status)&&<AdminForm action="order" id={id} event="completed" label="Mark completed"/>}
     </div>
-      {order.status==="approved"&&pay.method==="upi"&&pay.status!=="paid"&&<p className="muted">Verify the UPI transaction before starting printing.</p>}
+      {(active||order.status==="approved")&&pay.method==="upi"&&pay.status!=="paid"&&<p className="muted">Verify the UPI transaction before starting printing.</p>}
       {order.status==="ready_for_collection"&&pay.status==="cash_pending"&&<p className="muted">Record cash received before completing the order.</p>}
       {reconcile&&["printing","approved"].includes(order.status)&&<details className="admin-details"><summary>Reconcile an interrupted CUPS job</summary>
         <p className="muted">Check the physical output and Mac CUPS queue. Confirm the printout is complete or cancel any outstanding CUPS job before allowing a retry. Record what you verified.</p>

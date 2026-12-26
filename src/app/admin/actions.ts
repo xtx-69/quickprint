@@ -48,12 +48,18 @@ export async function adminAction(_:FormState,form:FormData):Promise<FormState> 
       const event=field(form,"event");
       const note=z.string().trim().max(400).parse(field(form,"note"));
       const id=uuid.parse(target);
-      const rpc=action==="order"
-        ? db.rpc("qp_admin_order",{p_admin:actor.id,p_order:id,p_action:event,p_note:note})
-        : db.rpc("qp_admin_payment",{p_admin:actor.id,p_payment:id,p_action:event,p_note:note});
+      const approveAndPrint=action==="order"&&event==="approve_and_print";
+      let rpc;
+      if(approveAndPrint) {
+        rpc=db.rpc("qp_approve_and_print",{p_admin:actor.id,p_order:id,p_note:note});
+      } else if(action==="order") {
+        rpc=db.rpc("qp_admin_order",{p_admin:actor.id,p_order:id,p_action:event,p_note:note});
+      } else {
+        rpc=db.rpc("qp_admin_payment",{p_admin:actor.id,p_payment:id,p_action:event,p_note:note});
+      }
       check((await rpc).error);
       revalidatePath("/admin","layout");
-      return {message:"Saved."};
+      return {message:approveAndPrint?"Approved and sent to the print queue.":"Saved."};
     }
     if(actor.role!=="owner") throw new RequestError("Owner access is required.",403);
     if(action==="use_detected_printer") {

@@ -52,7 +52,7 @@ function ApprovalDialog({order,printerName,onDismiss}:{order:ApprovalOrder;print
   const dialog=useRef<HTMLDialogElement>(null);
   const heading=useId();
   const router=useRouter();
-  const [result,approve,pending]=useActionState(async(previous:FormState,form:FormData)=>{
+  const [result,approveAndPrint,pending]=useActionState(async(previous:FormState,form:FormData)=>{
     const response=await adminAction(previous,form);
     if(!response.error){onDismiss();router.refresh();}
     return response;
@@ -74,13 +74,13 @@ function ApprovalDialog({order,printerName,onDismiss}:{order:ApprovalOrder;print
       <div><dt>Pages selected</dt><dd>{order.page_count}</dd></div>
       <div><dt>Total</dt><dd>{money(order.amount)}</dd></div>
     </dl>
-    <p className="muted">Approve this order, then use Start printing when you’re ready to send it.</p>
-    <form action={approve} className="approval-actions">
+    <p className="muted">{order.can_print?"Approves this order and sends it to the selected printer’s queue.":"Verify payment to enable printing."}</p>
+    <form action={approveAndPrint} className="approval-actions">
       <input type="hidden" name="action" value="order"/>
-      <input type="hidden" name="event" value="approve"/>
+      <input type="hidden" name="event" value="approve_and_print"/>
       <input type="hidden" name="id" value={order.id}/>
       <Button asChild variant="secondary"><Link href={`/admin/orders/${order.id}`} onClick={onDismiss}>View order</Link></Button>
-      <Button type="submit" disabled={pending}>{pending?"Approving…":"Approve order"}</Button>
+      <Button type="submit" disabled={pending||!order.can_print}>{pending?"Sending…":"Approve & Print"}</Button>
     </form>
     {result.error&&<p className="error-text" role="alert">{result.error}</p>}
   </dialog>;
