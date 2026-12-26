@@ -51,6 +51,26 @@ test("migrations enforce checkout pricing, tenant access, payments and safe job 
     }
     const opts={printerId:printer,service:"document",paper:"A4",ink:"mono",sides:"single",speed:"standard",copies:2};
     const first=await draft();
+    await assert.rejects(rpc("qp_auto_quote",[first.checkout,opts,JSON.stringify(first.files)]),/No connected printer/);
+    await db.query("update print_agents set last_seen_at=now(),discovered_usb=$1 where id=$2",
+      [JSON.stringify([{queue:"Second_Epson",model:"Second Epson"}]),agent]);
+    await assert.rejects(rpc("qp_use_detected_printer",[operator,agent,"Second_Epson"]),/Owner access/);
+    await assert.rejects(rpc("qp_use_detected_printer",[owner,agent,"Undetected"]),/no longer detected/);
+    const secondPrinter=await rpc("qp_use_detected_printer",[owner,agent,"Second_Epson"]);
+    assert.equal(await rpc("qp_use_detected_printer",[owner,agent,"Second_Epson"]),secondPrinter);
+    await db.query("update printers set capabilities=$1,online=true,last_seen_at=now(),connection_state='ready' where id=$2",
+      [{paper:["A4"],ink:["mono"],sides:["single"]},secondPrinter]);
+    await db.query("update printers set is_default=false where id=$1",[secondPrinter]);
+    await db.query("update printers set is_default=true where id=$1",[printer]);
+    const fallback=await rpc("qp_auto_quote",[first.checkout,opts,JSON.stringify(first.files)]);
+    assert.equal(fallback.printerId,secondPrinter);
+    assert.equal(fallback.quote.total,330);
+    await db.query("update printers set online=true,last_seen_at=now() where id=$1",[printer]);
+    const preferred=await rpc("qp_auto_quote",[first.checkout,opts,JSON.stringify(first.files)]);
+    assert.equal(preferred.printerId,printer);
+    await db.query("update printers set last_seen_at=now()-interval '2 minutes' where id=$1",[printer]);
+    assert.equal((await rpc("qp_auto_quote",[first.checkout,opts,JSON.stringify(first.files)])).printerId,secondPrinter);
+    await db.query("update printers set online=false where id in ($1,$2)",[printer,secondPrinter]);
     const quote=await rpc("qp_quote",[first.checkout,opts,JSON.stringify(first.files)]);
     assert.equal(quote.total,390);
     assert.equal(quote.printedPages,4);

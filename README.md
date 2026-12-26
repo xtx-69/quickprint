@@ -117,11 +117,15 @@ The agent logs to `~/Library/Application Support/QuickPrint/agent.log`. Keep the
 
 Cash orders start at **Cash Pending**. Staff can start a cash print job after approving the order. Collect cash and record **Cash Received** before completing it. For UPI, staff verify the UTR and amount in their bank or UPI app before marking the payment **Paid**. UPI verification is required before queueing the print job. A refund entry records a refund already issued outside QuickPrint.
 
+Customers can select **Automatically select a connected printer** in checkout. QuickPrint chooses an enabled printer that reports a fresh connection and supports the selected settings and rate. It prefers the shop’s default printer when eligible. A customer can select a printer manually to place an order for a temporarily unavailable queue. Existing orders keep their assigned printer.
+
+Owners can open **Admin → Printers** and use **Use as default** beside a USB printer detected by a running agent. The printer needs to be installed in macOS Printers & Scanners before the agent can detect its CUPS queue.
+
 ## 5. What happens when a print is interrupted
 
-Approving an order and starting a print are two distinct actions. Once started, the job is queued. The assigned agent receives a short lease, downloads private signed files, applies the selected ranges, and renders one collated spool document. It records intent before sending anything to CUPS and stores the returned CUPS job ID in a local journal. A crash during dispatch triggers inspection for the original CUPS job. The agent sends an ambiguous result back for staff reconciliation before anyone can retry.
+The admin pages show an approval popup when an order is waiting. Use **View order** to review it, **Approve order** to approve it, or dismiss it to review later. **Start printing** sends an approved order to the queue. Once started, the job is queued. The assigned agent receives a short lease, downloads private signed files, applies the selected ranges, and renders one collated spool document. It records intent before sending anything to CUPS and stores the returned CUPS job ID in a local journal. A crash during dispatch triggers inspection for the original CUPS job. The agent sends an ambiguous result back for staff reconciliation before anyone can retry.
 
-A preparation failure before CUPS dispatch can be retried from the order. For a dispatch that could have printed, compare the CUPS queue, agent log and physical output. Confirm an entirely printed order as ready, or cancel any remaining CUPS job and confirm that a retry is safe. Record what you checked. QuickPrint uses the CUPS result alongside staff inspection because CUPS can report completion before staff have inspected the paper.
+The printer status in Admin identifies whether the USB device is disconnected, the print agent heartbeat is missing, or the Epson driver reports an issue such as a paper jam or communication error. The Mac agent checks again after the device reconnects. A preparation failure before CUPS dispatch can be retried from the order. For a dispatch that could have printed, compare the CUPS queue, agent log and physical output. Confirm an entirely printed order as ready, or cancel any remaining CUPS job and confirm that a retry is safe. Record what you checked. QuickPrint uses the CUPS result alongside staff inspection because CUPS can report completion before staff have inspected the paper.
 
 ## 6. Verification
 

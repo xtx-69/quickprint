@@ -10,7 +10,7 @@ import { human, money } from "@/lib/utils";
 
 type Document = { key:string; file:File; id?:string; pages?:number; range:string; progress:number; error?:string; preview:string };
 type Payment = { vpa:string; name:string; intent:string; qr:string; staticQr:string|null };
-type Review = { quote:Quote; reference:string; cash:boolean; upi:Payment|null };
+type Review = { quote:Quote; printerId:string; printerName?:string; reference:string; cash:boolean; upi:Payment|null };
 type Receipt = { reference:string; total:number; method:"cash"|"upi" };
 
 async function api<T>(action:string,input:unknown={},signal?:AbortSignal):Promise<T> {
@@ -52,9 +52,16 @@ function initial(store:Storefront,printerId=store.printers[0]?.id ?? ""):Options
     sides:rule?.sides??printer?.capabilities.sides?.[0]??"single"};
 }
 
+function automaticOptions(store:Storefront) {
+  const selected=store.printers.find(printer=>printer.online&&printer.capabilities.paper?.length&&
+    printer.capabilities.ink?.length&&printer.capabilities.sides?.length)??store.printers[0];
+  return initial(store,selected?.id);
+}
+
 export function Checkout({store}:{store:Storefront}) {
   const [files,setFiles]=useState<Document[]>([]);
-  const [options,setOptions]=useState(()=>initial(store));
+  const [options,setOptions]=useState(()=>automaticOptions(store));
+  const [autoPrinter,setAutoPrinter]=useState(true);
   const [step,setStep]=useState(0);
   const [drag,setDrag]=useState(false);
   const [uploading,setUploading]=useState(false);
@@ -73,13 +80,17 @@ export function Checkout({store}:{store:Storefront}) {
   const fileUrls=useRef(new Set<string>());
   useEffect(()=>{ const urls=fileUrls.current; return ()=>{for(const url of urls) URL.revokeObjectURL(url);}; },[]);
   const printer=store.printers.find(item=>item.id===options.printerId);
+  const services=autoPrinter?[...new Set(store.printers.flatMap(item=>item.services))]:printer?.services;
+  const papers=autoPrinter?[...new Set(store.printers.flatMap(item=>item.capabilities.paper??[]))]:printer?.capabilities.paper;
+  const inks=autoPrinter?[...new Set(store.printers.flatMap(item=>item.capabilities.ink??[]))]:printer?.capabilities.ink;
+  const sides=autoPrinter?[...new Set(store.printers.flatMap(item=>item.capabilities.sides??[]))]:printer?.capabilities.sides;
   const usable=store.available && store.printers.some(item=>item.services.length && item.capabilities.paper?.length && item.capabilities.ink?.length && item.capabilities.sides?.length)
     && store.rules.some(rule=>rule.enabled) && (store.cash || store.upi);
   const selection=useMemo(()=>{
     if(!files.length || files.some(file=>!file.id || !file.pages)) return null;
-    try {return {options,files:files.map(file=>({id:file.id!,pages:parsePages(file.range,file.pages!)}))};}
+    try {return {options,autoPrinter,files:files.map(file=>({id:file.id!,pages:parsePages(file.range,file.pages!)}))};}
     catch {return null;}
-  },[options,files]);
+  },[options,files,autoPrinter]);
   const key=selection?JSON.stringify(selection):"";
   useEffect(()=>{
     if(!key) return;
@@ -148,11 +159,11 @@ export function Checkout({store}:{store:Storefront}) {
   }
   async function place(event:FormEvent) {
     event.preventDefault();
-    if(!selection || !quote || !payment || submitting) return;
+    if(!selection || !review || !quote || !payment || submitting) return;
     setSubmitting(true);
     setNotice("");
     try {
-      setReceipt(await api<Receipt>("submit",{...selection,total:quote.total,method:payment,
+      setReceipt(await api<Receipt>("submit",{...selection,options:{...selection.options,printerId:review.printerId},total:quote.total,method:payment,
         ...(payment==="upi"?{utr,...(proof?.id?{proof:proof.id}:{})}:{})}));
       window.scrollTo({top:0,behavior:"smooth"});
     } catch(error){
@@ -209,11 +220,16 @@ export function Checkout({store}:{store:Storefront}) {
         {step===1&&<Card>
           <h2>Print settings</h2><p className="muted">Options depend on the printer you select.</p>
           <div className="fields-grid">
-            <label>Printer<select value={options.printerId} onChange={event=>setOptions({...initial(store,event.target.value),copies:options.copies})}>{store.printers.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            <label>Service<select value={options.service} onChange={event=>setOptions({...options,service:event.target.value as Options["service"]})}>{printer?.services.map(value=><option value={value} key={value}>{human(value)} printing</option>)}</select></label>
-            <label>Colour<select value={options.ink} onChange={event=>setOptions({...options,ink:event.target.value as Options["ink"]})}>{printer?.capabilities.ink?.map(value=><option value={value} key={value}>{human(value)}</option>)}</select></label>
-            <label>Paper size<select value={options.paper} onChange={event=>setOptions({...options,paper:event.target.value as Options["paper"]})}>{printer?.capabilities.paper?.map(value=><option value={value} key={value}>{value}</option>)}</select></label>
-            <label>Sides<select value={options.sides} onChange={event=>setOptions({...options,sides:event.target.value as Options["sides"]})}>{printer?.capabilities.sides?.map(value=><option value={value} key={value}>{human(value)}</option>)}</select></label>
+            <label>Printer<select value={autoPrinter?"auto":options.printerId} onChange={event=>{
+              const automatic=event.target.value==="auto";
+              setAutoPrinter(automatic);
+              const next=automatic?automaticOptions(store):initial(store,event.target.value);
+              setOptions({...next,copies:options.copies});
+            }}><option value="auto">Automatically select a connected printer</option>{store.printers.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            <label>Service<select value={options.service} onChange={event=>setOptions({...options,service:event.target.value as Options["service"]})}>{services?.map(value=><option value={value} key={value}>{human(value)} printing</option>)}</select></label>
+            <label>Colour<select value={options.ink} onChange={event=>setOptions({...options,ink:event.target.value as Options["ink"]})}>{inks?.map(value=><option value={value} key={value}>{human(value)}</option>)}</select></label>
+            <label>Paper size<select value={options.paper} onChange={event=>setOptions({...options,paper:event.target.value as Options["paper"]})}>{papers?.map(value=><option value={value} key={value}>{value}</option>)}</select></label>
+            <label>Sides<select value={options.sides} onChange={event=>setOptions({...options,sides:event.target.value as Options["sides"]})}>{sides?.map(value=><option value={value} key={value}>{human(value)}</option>)}</select></label>
             <label>Copies<input type="number" value={options.copies || ""} min="1" max="50" onChange={event=>setOptions({...options,copies:Number(event.target.value)})}/></label>
             <label>Turnaround<select value={options.speed} onChange={event=>setOptions({...options,speed:event.target.value as Options["speed"]})}><option value="standard">Standard</option>{store.urgentFee!==null&&<option value="urgent">Urgent</option>}</select></label>
           </div>
@@ -224,7 +240,8 @@ export function Checkout({store}:{store:Storefront}) {
               return <label key={file.key}>{file.file.name} <small>({file.pages} pages)</small><input type="text" placeholder="All pages" value={file.range} maxLength={499} aria-invalid={!!error} onChange={event=>change(file.key,{range:event.target.value})}/>{error&&<small className="error-text">{error}</small>}</label>;
             })}
           </div>
-          {current?.error&&<div className="alert" role="alert"><CircleAlert size={18}/>{current.error}</div>}
+          {current?.error&&<div className="alert" role="alert"><CircleAlert size={18}/><div>{current.error}
+            {autoPrinter&&<button type="button" className="text-action block" onClick={()=>{setQuoted(null);setQuoteRefresh(value=>value+1);}}>Check printer availability again</button>}</div></div>}
           <div className="form-controls"><Button type="button" variant="quiet" onClick={()=>go(0)}><ArrowLeft size={16}/> Files</Button>
             <Button type="button" disabled={!quote || !payment} onClick={()=>go(2)}>Review &amp; pay <ArrowRight size={16}/></Button></div>
         </Card>}
@@ -255,7 +272,7 @@ export function Checkout({store}:{store:Storefront}) {
         {notice&&<div className="alert" role="alert"><CircleAlert size={19}/>{notice}</div>}
       </form>
       <Card className="summary-card"><div className="summary-title"><span className="icon-box"><Printer size={20}/></span><h3>Order summary</h3></div>
-        <dl className="summary-lines"><div><dt>Files</dt><dd>{files.length}</dd></div><div><dt>Pages selected</dt><dd>{selection?.files.reduce((sum,file)=>sum+file.pages.length,0)??0}</dd></div>
+        <dl className="summary-lines"><div><dt>Printer</dt><dd>{review?.printerName??(autoPrinter?"Automatic":printer?.name??"—")}</dd></div><div><dt>Files</dt><dd>{files.length}</dd></div><div><dt>Pages selected</dt><dd>{selection?.files.reduce((sum,file)=>sum+file.pages.length,0)??0}</dd></div>
           <div><dt>Copies</dt><dd>{options.copies||"—"}</dd></div><div><dt>Printing</dt><dd>{printer?`${human(options.ink)} · ${options.paper}`:"—"}</dd></div>
           <div><dt>Preferences</dt><dd>{printer?`${human(options.sides)} · ${human(options.speed)}`:"—"}</dd></div>
           {quote&&<><div><dt>Printing subtotal</dt><dd>{money(quote.subtotal)}</dd></div>

@@ -4,12 +4,11 @@ import plistlib
 import pwd
 import re
 import subprocess
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 QUEUE = re.compile(r"^[A-Za-z0-9_.-]{1,127}$")
 CHOICE = re.compile(r"^[A-Za-z0-9_.-]+$")
-FAILED_REASONS = ("offline", "paused", "door-open", "cover-open", "media-empty", "media-jam",
-                  "toner-empty", "marker-supply-empty", "cups-waiting-for-job-completed")
+READY_STATES = ("ready", "busy")
 BIN = "/usr/bin/"
 HOST = "/private/var/run/cupsd"
 IPP_HOST = "ipp://" + quote(HOST, safe="")
@@ -90,21 +89,72 @@ def capability_map(ppd, attributes):
     return {"paper":paper,"ink":ink,"sides":sides}
 
 
+def connection_state(attributes):
+    if not attributes:
+        return "unavailable"
+    reasons = [str(item).lower() for item in values(attributes.get("printer-state-reasons"))]
+    for needles, state in [
+        (("media-jam",), "paper_jam"),
+        (("media-empty","media-needed"), "out_of_paper"),
+        (("door-open","cover-open"), "cover_open"),
+        (("com.epson.com_",), "communication_error"),
+        (("offline","shutdown"), "unavailable"),
+        (("paused","stopped"), "paused"),
+        (("toner-empty","marker-supply-empty"), "needs_attention"),
+    ]:
+        if any(needle in reason for needle in needles for reason in reasons):
+            return state
+    state = str(attributes.get("printer-state","")).split("(",1)[0]
+    if state in ("5","stopped") or attributes.get("printer-is-accepting-jobs") not in (True,1,"true"):
+        return "paused"
+    if any(reason.endswith("-error") for reason in reasons):
+        return "needs_attention"
+    return {"3":"ready","idle":"ready","4":"busy","processing":"busy"}.get(state,"unavailable")
+
+
+def usb_present(uri, registry, configured_match=""):
+    device = urlsplit(uri)
+    serial = parse_qs(device.query).get("serial", [""])[0].casefold()
+    model = unquote(device.path.strip("/")).strip().casefold()
+    listing = registry.casefold()
+    if serial:
+        serials = re.findall(r'"(?:usb serial number|kusbserialnumberstring)"\s*=\s*"([^"]+)"', listing)
+        if serial not in serials:
+            return False
+    if configured_match:
+        return configured_match.strip().casefold() in listing
+    return bool(serial or (model and f'"usb product name" = "{model}"' in listing))
+
+
 class Cups:
     def __init__(self, config):
         self.config = config
 
-    def discover(self, queue):
+    def inventory(self):
+        queues = command("lpstat", "-h", HOST, "-v")
+        devices = {}
+        for line in queues.stdout.splitlines():
+            match = re.fullmatch(r"device for ([A-Za-z0-9_.-]+): (\S+)", line)
+            if match:
+                devices[match[1]] = match[2]
+        registry = command("ioreg", "-p", "IOUSB", "-l", "-w", "0") if any(
+            uri.lower().startswith("usb://") for uri in devices.values()) else None
+        return devices, registry.stdout if registry and not registry.returncode else ""
+
+    def discover(self, queue, inventory=None):
         if not QUEUE.fullmatch(queue):
-            return False, None, {}
+            return False, None, [], "unavailable"
+        devices, registry = inventory if inventory is not None else self.inventory()
+        device = devices.get(queue, "")
+        if not device:
+            return False, None, [], "unavailable"
         uri = f"/printers/{queue}"
         attributes = fields(ipp(uri, "Get-Printer-Attributes", [
             "printer-state", "printer-state-reasons", "printer-is-accepting-jobs",
             "media-supported", "sides-supported", "print-color-mode-supported",
         ]))
-        device = command("lpstat", "-h", HOST, "-v", queue)
-        if device.returncode or not attributes:
-            return False, None, {}
+        if not attributes:
+            return False, None, [], "unavailable"
         options = command("lpoptions", "-h", HOST, "-p", queue, "-l")
         ppd = ppd_choices(options.stdout)
         detected = capability_map(ppd, attributes)
@@ -116,21 +166,17 @@ class Cups:
                     # Double-sided modes must be hardware duplex, as reported above.
                     if category != "sides" or value != "double":
                         detected[category][value] = option
-        state = str(attributes.get("printer-state","")).split("(",1)[0]
-        reasons = values(attributes.get("printer-state-reasons"))
-        online = state in ("3","4","idle","processing") and attributes.get("printer-is-accepting-jobs") in (True,1,"true")
-        online = online and not any(reason in str(item) for item in reasons for reason in FAILED_REASONS)
-        if "usb://" in device.stdout.lower():
-            usb_match = local.get("usb_match","").strip().casefold()
-            devices = command("ioreg", "-p", "IOUSB", "-l", "-w", "0")
-            online = online and bool(usb_match) and not devices.returncode and usb_match in devices.stdout.casefold()
+        state = connection_state(attributes)
+        if device.lower().startswith("usb://"):
+            if not usb_present(device, registry, local.get("usb_match", "")):
+                state = "usb_disconnected"
         elif local.get("usb_match"):
-            online = False
+            state = "usb_disconnected"
         photo = []
         for key, choice in local.get("photo_options", {}).items():
             if key not in ("PageSize","Duplex","ColorModel","ColorMode","Ink","EPColorMode") and choice in ppd.get(key, []) and CHOICE.fullmatch(key) and CHOICE.fullmatch(choice):
                 photo.append(f"{key}={choice}")
-        return online, detected, photo
+        return state in READY_STATES, detected, photo, state
 
     def submit(self, queue, title, pdf, options):
         flags = [flag for option in options for flag in ("-o", option)]

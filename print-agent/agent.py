@@ -15,10 +15,10 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from cups import Cups
+from cups import Cups, usb_present
 
 MAX_DOWNLOAD = 12 * 1024 * 1024
 LOG = logging.getLogger("quickprint")
@@ -115,12 +115,23 @@ class Agent:
             return
         report = []
         detected = {}
-        for queue in self.queues:
-            online, mapped, photo = self.cups.discover(queue)
-            detected[queue] = (online,mapped,photo)
-            report.append({"queue":queue,"online":online,
+        devices, registry = self.cups.inventory()
+        discovered = []
+        for queue, uri in devices.items():
+            if uri.lower().startswith("usb://") and usb_present(uri, registry):
+                model = unquote(urlsplit(uri).path.strip("/")).strip()
+                discovered.append({"queue":queue,"model":model[:120] or queue[:120]})
+        for queue in self.queues[:40]:
+            try:
+                online, mapped, photo, state = self.cups.discover(queue, (devices, registry))
+            except (OSError, subprocess.SubprocessError, ValueError):
+                online, mapped, photo, state = False, None, [], "unavailable"
+            detected[queue] = (online,mapped,photo,state)
+            if self.reported.get(queue, (None,None,None,None))[3]!=state:
+                LOG.info("Printer %s: %s",queue,state)
+            report.append({"queue":queue,"online":online,"state":state,
                            "capabilities":{group:list(modes) for group,modes in mapped.items()} if mapped else None})
-        result = self.backend.post("heartbeat",{"printers":report})
+        result = self.backend.post("heartbeat",{"printers":report,"discoveredUsb":discovered[:40]})
         self.queues = sorted(set(result["queues"]))
         self.previous_heartbeat = time.monotonic()
         self.reported = detected
@@ -132,7 +143,7 @@ class Agent:
     def process(self, job):
         title = "QuickPrint-" + job["id"]
         try:
-            online, detected, photo = self.reported.get(job["queue"],(False,None,[]))
+            online, detected, photo, _ = self.reported.get(job["queue"],(False,None,[],None))
             if not online or not detected:
                 raise RuntimeError("The assigned CUPS printer is unavailable.")
             choices = [detected[group].get(job["options"][group]) for group in ("paper","ink","sides")]
@@ -147,15 +158,13 @@ class Agent:
                     path = folder / str(index)
                     self.backend.get_file(item["url"], path)
                     files.append({"path":str(path),"pages":item["pages"],"mime":item["mime"]})
+                    self.beat()
                 manifest, output = folder / "manifest.json", folder / "print.pdf"
                 manifest.write_text(json.dumps({"files":files,"options":job["options"],"output":str(output)}))
-                rendering = subprocess.run([sys.executable,str(Path(__file__).with_name("render.py")),str(manifest)],
-                                           timeout=160,capture_output=True,
-                                           env={"PATH":"/usr/bin:/bin","TMPDIR":temporary})
-                if rendering.returncode or not output.exists():
+                if self.render(manifest, temporary) or not output.exists():
                     raise RuntimeError("A document could not be rendered for printing.")
                 self.beat(force=True)
-                online, current, _ = self.reported.get(job["queue"],(False,None,[]))
+                online, current, _, _ = self.reported.get(job["queue"],(False,None,[],None))
                 if not online or not current or any(current[group].get(job["options"][group])!=choice
                                                     for group,choice in zip(("paper","ink","sides"),choices)):
                     raise RuntimeError("The CUPS printer or its available print options changed.")
@@ -170,6 +179,23 @@ class Agent:
                 return
             message = str(error) if type(error) is RuntimeError else "Preparation failed before CUPS submission."
             self.event(job,"fail",error=message[:400])
+
+    def render(self, manifest, temporary):
+        deadline = time.monotonic() + 160
+        process = subprocess.Popen([sys.executable,str(Path(__file__).with_name("render.py")),str(manifest)],
+                                   stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                                   env={"PATH":"/usr/bin:/bin","TMPDIR":temporary})
+        try:
+            while time.monotonic() < deadline:
+                try:
+                    return process.wait(timeout=min(12, max(0, deadline-time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    self.beat()
+            raise RuntimeError("Document rendering timed out before printing.")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
 
     def reconcile(self):
         for job in self.journal.open_jobs():
@@ -232,8 +258,8 @@ def main():
     config = json.loads(args.config.read_text())
     cups = Cups(config.get("printers",{}))
     if args.inspect:
-        online, mapping, photo = cups.discover(args.inspect)
-        print(json.dumps({"online":online,"options":mapping,"photo_options":photo},indent=2))
+        online, mapping, photo, state = cups.discover(args.inspect)
+        print(json.dumps({"online":online,"state":state,"options":mapping,"photo_options":photo},indent=2))
         return
     if sys.platform!="darwin":
         raise SystemExit("The QuickPrint CUPS agent requires macOS.")

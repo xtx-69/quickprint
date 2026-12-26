@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdminFrame,adminNav } from "@/components/admin-frame";
+import { DetectedPrinters } from "@/components/admin-activity";
 import { AdminForm } from "@/components/admin-form";
 import { AuditTable, Empty, OrderTable, Overview, Pager, PaymentCard, PaymentSettings, PricingForm, PrinterCard, QueueTable, ShopForm, Status } from "@/components/admin-views";
 import { Button } from "@/components/ui/button";
@@ -66,7 +67,9 @@ export default async function Section({params,searchParams}:{params:Promise<{sec
     const [printers,result]=await Promise.all([shopPrinters(shopId),db.from("print_agents").select("id,name,enabled,last_seen_at").eq("shop_id",shopId).order("name")]);
     check(result.error);
     const agents=result.data as Agent[];
-    view=<div className="admin-stack">{printers.map(printer=><PrinterCard key={printer.id} printer={printer} agents={agents} owner={owner}/>)}
+    const defaultPrinter=printers.find(printer=>printer.is_default&&printer.enabled);
+    view=<div className="admin-stack">{owner&&<DetectedPrinters defaultQueue={defaultPrinter?.queue_name} defaultAgent={defaultPrinter?.agent_id}/>}
+      {printers.map(printer=><PrinterCard key={printer.id} printer={printer} agents={agents} owner={owner}/>)}
       {!printers.length&&<Empty>No printers registered.</Empty>}{owner&&<PrinterCard agents={agents} owner/>}</div>;
   } else if(section==="pricing") {
     const [printers,result]=await Promise.all([shopPrinters(shopId),db.from("pricing_rules").select("*").eq("shop_id",shopId).order("service").order("paper").order("ink").order("sides")]);

@@ -56,6 +56,14 @@ export async function adminAction(_:FormState,form:FormData):Promise<FormState> 
       return {message:"Saved."};
     }
     if(actor.role!=="owner") throw new RequestError("Owner access is required.",403);
+    if(action==="use_detected_printer") {
+      const {error}=await db.rpc("qp_use_detected_printer",{
+        p_admin:actor.id,p_agent:uuid.parse(field(form,"agentId")),p_queue:queue.parse(field(form,"queue")),
+      });
+      check(error);
+      revalidatePath("/admin","layout");
+      return {message:"Default printer updated."};
+    }
     let data:Record<string,unknown>;
     let token:string|undefined;
     let previousQr:string|null=null;

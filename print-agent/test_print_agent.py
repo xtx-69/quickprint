@@ -8,7 +8,7 @@ from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
 
 from agent import Agent, Journal
-from cups import capability_map, ppd_choices
+from cups import capability_map, connection_state, ppd_choices, usb_present
 from render import render
 
 
@@ -20,6 +20,22 @@ class PrintAgentTest(unittest.TestCase):
         self.assertEqual(set(mapped["ink"]),{"mono","colour"})
         self.assertEqual(set(mapped["paper"]),{"A4"})
         self.assertEqual(set(mapped["sides"]),{"single"})
+
+    def test_paper_jam_is_distinct_from_busy_and_offline(self):
+        wire = {"printer-is-accepting-jobs":True,"printer-state":4}
+        self.assertEqual(connection_state({**wire,"printer-state-reasons":["media-jam","com.epson.error"]}),"paper_jam")
+        self.assertEqual(connection_state({**wire,"printer-state-reasons":["offline-report"]}),"unavailable")
+        self.assertEqual(connection_state({**wire,"printer-state-reasons":["com.epson.COM_001-error"]}),"communication_error")
+        self.assertEqual(connection_state({**wire,"printer-state-reasons":["cups-waiting-for-job-completed"]}),"busy")
+        self.assertEqual(connection_state({**wire,"printer-state":3,"printer-state-reasons":["media-empty"]}),"out_of_paper")
+
+    def test_usb_reconnect_matches_the_registered_device_serial(self):
+        uri = "usb://EPSON/L3210%20Series?serial=DEVICE-A"
+        same_model = '"USB Product Name" = "L3210 Series"\n"USB Serial Number" = "DEVICE-AB"'
+        expected = '"USB Product Name" = "L3210 Series"\n"USB Serial Number" = "DEVICE-A"'
+        self.assertFalse(usb_present(uri,same_model,"L3210 Series"))
+        self.assertTrue(usb_present(uri,expected,"L3210 Series"))
+        self.assertTrue(usb_present(uri,expected))
 
     def test_renderer_applies_ranges_copies_and_split_duplex_documents(self):
         with tempfile.TemporaryDirectory() as temporary:

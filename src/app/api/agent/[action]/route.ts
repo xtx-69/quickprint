@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { body,buckets,check,failure,json,rate,RequestError,serviceDb,signFile } from "@/lib/server";
-import { capabilities } from "@/lib/spec";
+import { capabilities,printerStates } from "@/lib/spec";
 
-const report=z.object({printers:z.array(z.object({
-  queue:z.string().regex(/^[A-Za-z0-9_.-]{1,127}$/),online:z.boolean(),capabilities:capabilities.nullable(),
-})).max(40)});
+const queue=z.string().regex(/^[A-Za-z0-9_.-]{1,127}$/);
+const report=z.object({
+  printers:z.array(z.object({queue,online:z.boolean(),capabilities:capabilities.nullable(),state:z.enum(printerStates).optional()})).max(40),
+  discoveredUsb:z.array(z.object({queue,model:z.string().trim().min(1).max(120)})).max(40).optional(),
+});
 const event=z.object({job:z.uuid(),lease:z.uuid(),event:z.enum(["dispatch","spooled","observe","complete","fail"]),
   cupsId:z.number().int().min(1).max(2147483647).nullish(),error:z.string().max(400).optional()});
 
@@ -23,15 +25,15 @@ export async function POST(request:Request,{params}:{params:Promise<{action:stri
     const {action}=await params;
     const input=await body(request);
     if(action==="heartbeat") {
-      const {printers}=report.parse(input);
+      const {printers,discoveredUsb}=report.parse(input);
       const seen=new Date().toISOString();
-      const heartbeat=await db.from("print_agents").update({last_seen_at:seen}).eq("id",agent.id).eq("enabled",true);
+      const heartbeat=await db.from("print_agents").update({last_seen_at:seen,discovered_usb:discoveredUsb??[]}).eq("id",agent.id).eq("enabled",true);
       check(heartbeat.error);
       const {data:assigned,error}=await db.from("printers").select("id,queue_name").eq("agent_id",agent.id);
       check(error);
       for(const printer of assigned ?? []) {
         const state=printers.find(item=>item.queue===printer.queue_name);
-        const next={online:state?.online ?? false,last_seen_at:seen,...(state?.capabilities?{capabilities:state.capabilities}:{})};
+        const next={online:state?.online ?? false,connection_state:state?.state??(state?.online?"ready":"unavailable"),last_seen_at:seen,...(state?.capabilities?{capabilities:state.capabilities}:{})};
         const updated=await db.from("printers").update(next).eq("id",printer.id).eq("agent_id",agent.id).eq("queue_name",printer.queue_name);
         check(updated.error);
       }

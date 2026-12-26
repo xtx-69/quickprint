@@ -1,7 +1,7 @@
 import "server-only";
 import { redirect } from "next/navigation";
 import { adminIdentity,check,serviceDb } from "@/lib/server";
-import type { Options, Quote, Rule, Printer } from "@/lib/spec";
+import type { Options, Quote, Rule, Printer, PrinterState } from "@/lib/spec";
 
 export const ORDER_STATES=["submitted","awaiting_approval","approved","printing","ready_for_collection","completed","rejected","cancelled"];
 export type Order = { id:string; reference:string; status:string; amount:number; page_count:number; created_at:string; printer_id:string;
@@ -10,7 +10,7 @@ export type Job = {id:string; order_id:string; status:string; attempt:number; er
   cups_id:number|null; created_at:string; updated_at:string; printers?:{name:string};orders?:{reference:string}};
 export type PaymentRow = {id:string; method:string; status:string; reference:string|null; proof_path:string|null; order_id:string; created_at:string;
   orders?:{reference:string; amount:number}; payment_transactions?:{id:string;status:string; note:string; actor_id:string|null; created_at:string}[]};
-export type AdminPrinter = Printer & {agent_id:string|null;model:string;queue_name:string;connection:string;enabled:boolean;online:boolean;last_seen_at:string|null};
+export type AdminPrinter = Printer & {agent_id:string|null;model:string;queue_name:string;connection:string;enabled:boolean;online:boolean;last_seen_at:string|null;connection_state:PrinterState|null};
 export type Agent = {id:string; name:string; enabled:boolean; last_seen_at:string|null};
 export type Shop = { name:string; location:string; upi_enabled:boolean; cash_enabled:boolean; upi_vpa:string|null; upi_name:string|null;
   upi_qr_path:string|null; minimum:number; service_fee:number; urgent_fee:number|null };

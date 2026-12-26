@@ -38,11 +38,17 @@ export async function storefront():Promise<Storefront> {
     const shop = await shopRow();
     const db=serviceDb();
     const [printers,rules]=await Promise.all([
-      db.from("printers").select("id,name,is_default,services,capabilities").eq("shop_id",shop.id).eq("enabled",true).order("is_default",{ascending:false}).order("name"),
+      db.from("printers").select("id,name,is_default,services,capabilities,online,last_seen_at,print_agents(enabled,last_seen_at)").eq("shop_id",shop.id).eq("enabled",true).order("is_default",{ascending:false}).order("name"),
       db.from("pricing_rules").select("id,printer_id,service,paper,ink,sides,price,enabled").eq("shop_id",shop.id),
     ]);
     if (printers.error || rules.error) throw printers.error ?? rules.error;
-    return {name:shop.name,location:shop.location,printers:printers.data,rules:rules.data,
+    const cutoff=Date.now()-60000;
+    const devices=printers.data.map(({print_agents,last_seen_at:seen,online,...printer})=>{
+      const agent=print_agents as unknown as {enabled:boolean;last_seen_at:string|null}|null;
+      return {...printer,online:!!(online&&seen&&Date.parse(seen)>cutoff&&agent?.enabled&&
+        agent.last_seen_at&&Date.parse(agent.last_seen_at)>cutoff)};
+    });
+    return {name:shop.name,location:shop.location,printers:devices,rules:rules.data,
       urgentFee:shop.urgent_fee,minimum:shop.minimum,serviceFee:shop.service_fee,cash:shop.cash_enabled,upi:shop.upi_enabled,available:true};
   } catch { return fallback; }
 }

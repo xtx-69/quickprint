@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Activity, ArrowLeft, ArrowRight, ClipboardList, CreditCard, IndianRupee, Printer, ReceiptText } from "lucide-react";
+import { PrinterConnection } from "./admin-activity";
 import { AdminForm } from "./admin-form";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
@@ -79,7 +80,8 @@ export function PaymentSettings({shop,owner}:{shop:Shop;owner:boolean}) {
 }
 export function PrinterCard({printer,agents,owner}:{printer?:AdminPrinter;agents:Agent[];owner:boolean}) {
   return <Card className="admin-item"><div className="admin-item-head"><h3>{printer?.name??"Register printer"}</h3>
-    {printer&&<Status value={printer.online&&isLive(printer.last_seen_at)?"online":"offline"}/>}</div>
+    {printer&&<PrinterConnection id={printer.id} initial={!printer.enabled?"disabled":!printer.agent_id?"unassigned":
+      !isLive(printer.last_seen_at)?"agent_offline":printer.connection_state??(printer.online?"ready":"unavailable")}/>}</div>
     {printer&&<><p className="muted">{printer.model} · {printer.connection}{printer.is_default?" · Default":""}{!printer.enabled?" · Disabled":""}</p>
       <p className="muted">Detected capabilities: {[...printer.capabilities.paper??[],...(printer.capabilities.ink??[]).map(human),...(printer.capabilities.sides??[]).map(human)].join(" · ")||"Waiting for a report from the print agent"}</p></>}
     {owner&&<AdminForm action="printer" id={printer?.id} label={printer?"Save printer":"Register printer"}>

@@ -57,8 +57,10 @@ export async function POST(request:Request,{params}:{params:Promise<{action:stri
     }
     if(action==="quote") {
       const item=selection.parse(input);
-      const {data:quote,error}=await db.rpc("qp_quote",{p_checkout:cookie,p_options:item.options,p_files:item.files});
+      const {data,error}=await db.rpc(item.autoPrinter?"qp_auto_quote":"qp_quote",
+        {p_checkout:cookie,p_options:item.options,p_files:item.files});
       check(error);
+      const {quote,printerId,printerName}=item.autoPrinter?data:{quote:data,printerId:item.options.printerId};
       const shop=await shopRow();
       let upi=null;
       if(shop.upi_enabled && quote.total>0) {
@@ -68,7 +70,7 @@ export async function POST(request:Request,{params}:{params:Promise<{action:stri
         upi={vpa:shop.upi_vpa,name:shop.upi_name,intent,qr:await QRCode.toDataURL(intent,{width:320,margin:2}),
           staticQr:shop.upi_qr_path ? await signFile(buckets.qr,shop.upi_qr_path).catch(()=>null) : null};
       }
-      return json({quote,reference:checkout.data.reference,cash:shop.cash_enabled,upi});
+      return json({quote,printerId,printerName,reference:checkout.data.reference,cash:shop.cash_enabled,upi});
     }
     if(action==="submit") {
       const item=submit.parse(input);

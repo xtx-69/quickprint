@@ -11,6 +11,7 @@ export const options = z.object({
   speed:z.enum(["standard","urgent"]),
 });
 export const selection = z.object({
+  autoPrinter:z.boolean().optional(),
   options, files:z.array(z.object({id:z.uuid(), pages:z.array(z.number().int().min(1).max(MAX_PAGES)).min(1).max(MAX_PAGES)})).min(1).max(5),
 });
 export const uploadStart = z.object({
@@ -22,8 +23,11 @@ export const submit = selection.extend({
   utr:z.string().trim().toUpperCase().regex(/^[A-Z0-9]{6,35}$/).optional(), proof:z.uuid().optional(),
 });
 export const capabilities = z.object({paper:z.array(paper),ink:z.array(ink),sides:z.array(sides)});
+export const printerStates = ["ready","busy","paper_jam","out_of_paper","cover_open","usb_disconnected","paused","communication_error","needs_attention","unavailable"] as const;
+export type PrinterState = typeof printerStates[number];
+export type DetectedPrinter = {queue:string;model:string};
 export type Options = z.infer<typeof options>;
-export type Printer = { id:string; name:string; is_default:boolean; services:z.infer<typeof service>[];
+export type Printer = { id:string; name:string; is_default:boolean; online?:boolean; services:z.infer<typeof service>[];
   capabilities:Partial<z.infer<typeof capabilities>> };
 export type Rule = {id:string; printer_id:string|null; service:Options["service"]; paper:Options["paper"];
   ink:Options["ink"]; sides:Options["sides"]; price:number; enabled:boolean};
