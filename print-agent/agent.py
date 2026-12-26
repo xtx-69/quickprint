@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Outbound-only QuickPrint agent for a local macOS CUPS scheduler."""
+"""Outbound-only QuickPrint agent for macOS CUPS or Windows spooler."""
 import argparse
 import fcntl
 import json
@@ -18,7 +18,13 @@ from urllib.error import HTTPError
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from cups import Cups, usb_present
+if sys.platform == "darwin":
+    from cups import Cups as PrintAdapter, usb_present
+elif sys.platform == "win32":
+    from windows_print import WindowsPrint as PrintAdapter, usb_present
+else:
+    PrintAdapter = None
+    usb_present = lambda *_args: True
 
 MAX_DOWNLOAD = 12 * 1024 * 1024
 LOG = logging.getLogger("quickprint")
@@ -121,7 +127,8 @@ class Agent:
             if uri.lower().startswith("usb://") and usb_present(uri, registry):
                 model = unquote(urlsplit(uri).path.strip("/")).strip()
                 discovered.append({"queue":queue,"model":model[:120] or queue[:120]})
-        for queue in self.queues[:40]:
+        queues = sorted(devices) if "*" in self.queues else self.queues
+        for queue in queues[:40]:
             try:
                 online, mapped, photo, state = self.cups.discover(queue, (devices, registry))
             except (OSError, subprocess.SubprocessError, ValueError):
@@ -132,7 +139,7 @@ class Agent:
             report.append({"queue":queue,"online":online,"state":state,
                            "capabilities":{group:list(modes) for group,modes in mapped.items()} if mapped else None})
         result = self.backend.post("heartbeat",{"printers":report,"discoveredUsb":discovered[:40]})
-        self.queues = sorted(set(result["queues"]))
+        self.queues = sorted(set(result["queues"])) or self.queues
         self.previous_heartbeat = time.monotonic()
         self.reported = detected
 
@@ -256,13 +263,15 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     config = json.loads(args.config.read_text())
-    cups = Cups(config.get("printers",{}))
+    if PrintAdapter is None:
+        raise SystemExit("The QuickPrint agent supports macOS and Windows.")
+    cups = PrintAdapter(config.get("printers",{}))
     if args.inspect:
         online, mapping, photo, state = cups.discover(args.inspect)
         print(json.dumps({"online":online,"state":state,"options":mapping,"photo_options":photo},indent=2))
         return
-    if sys.platform!="darwin":
-        raise SystemExit("The QuickPrint CUPS agent requires macOS.")
+    if sys.platform not in ("darwin", "win32"):
+        raise SystemExit("The QuickPrint agent supports macOS and Windows.")
     if args.config.stat().st_mode & 0o077:
         raise SystemExit("Set config permissions to 600 before starting the agent.")
     staging = Path(config.get("state_directory","~/Library/Application Support/QuickPrint")).expanduser()

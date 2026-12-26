@@ -13,3 +13,4 @@ print-agent/config.json
 supabase/.temp/
 supabase/.branches/
 next-env.d.ts
+.vercel

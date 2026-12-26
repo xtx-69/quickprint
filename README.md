@@ -149,6 +149,18 @@ Before opening the shop to customers, run the complete acceptance test on the ph
 5. Test a separate low-value direct UPI order against the actual bank account. Confirm the intent or QR uses the configured VPA, amount and reference, a duplicate UTR is rejected, and UPI requires bank-side verification before printing.
 6. Check that an unauthenticated browser cannot view admin pages or file previews. Use a second shop or test account to verify isolation. Confirm that agents cannot claim jobs assigned to another Mac.
 
+### Windows print agent
+
+The agent also supports Windows 10 and 11. Install the printer driver and add the printer in **Settings → Bluetooth & devices → Printers & scanners**. In Admin → Settings, create an agent token, then run PowerShell from the `print-agent` folder:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\install-windows.ps1 -BackendUrl "https://your-quickprint-domain.example" -StorageHost "your-project-ref.supabase.co" -Token "TOKEN_FROM_ADMIN" -PrinterName "Epson L3216"
+& .\.venv\Scripts\python.exe .\agent.py --config .\config.json
+```
+
+Keep the process running, or add it to Windows Task Scheduler at user logon. Each computer needs its own agent token. The website can be opened from any browser, while the agent on the computer connected to the printer reports availability and receives approved jobs.
+
 ## Operational details
 
 - Checkout supports up to five documents of 12 MiB each, PDFs of up to 200 pages, up to 50 copies and at most 1,000 printed pages per order. The server verifies type, size, page counts, ranges, capabilities and pricing before accepting an order.
