@@ -1,0 +1,13 @@
+{
+  "backend_url": "https://your-quickprint-domain.example",
+  "storage_host": "your-project-ref.supabase.co",
+  "token": "replace-with-a-token-from-admin-settings",
+  "state_directory": "~/Library/Application Support/QuickPrint",
+  "printers": {
+    "Epson_L3216": {
+      "usb_match": "replace with a unique Epson product name or serial shown by ioreg",
+      "options": {},
+      "photo_options": {}
+    }
+  }
+}

@@ -1,0 +1,128 @@
+import { readFile, readdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { PGlite } from "@electric-sql/pglite";
+
+test("migrations enforce checkout pricing, tenant access, payments and safe job transitions",async()=>{
+  const db=new PGlite();
+  try {
+    await db.exec(`
+      create role anon;
+      create role authenticated;
+      create role service_role bypassrls;
+      create schema auth;
+      create table auth.users(id uuid primary key);
+      create schema storage;
+      create table storage.buckets(id text primary key,name text,public boolean,file_size_limit integer,allowed_mime_types text[]);
+      create table storage.objects(id uuid not null,bucket_id text);
+      alter table storage.objects enable row level security;
+    `);
+    const dir=new URL("../supabase/migrations/",import.meta.url);
+    for(const migration of (await readdir(dir)).sort()) await db.exec(await readFile(new URL(migration,dir),"utf8"));
+    const one=async(query,params=[]) => (await db.query(query,params)).rows[0];
+    const rpc=async(name,args)=>{
+      const row=await one(`select public.${name}(${args.map((_,index)=>`$${index+1}`).join(",")}) as value`,args);
+      return row.value;
+    };
+    const shop=(await one("select id from shops where slug='quickprint'")).id;
+    const printer=(await one("select id from printers where shop_id=$1",[shop])).id;
+    const user=randomUUID();
+    await db.query("insert into auth.users(id) values($1)",[user]);
+    const owner=(await one("insert into admins(user_id,shop_id,role) values($1,$2,'owner') returning id",[user,shop])).id;
+    const otherShop=(await one("insert into shops(slug,name) values('other','Other shop') returning id")).id;
+    const operator=(await one("insert into admins(user_id,shop_id,role) values($1,$2,'operator') returning id",[user,otherShop])).id;
+    const agent=await rpc("qp_configure",[owner,"agent",{name:"Test Mac",hash:"test"}]);
+    await assert.rejects(rpc("qp_configure",[operator,"agent",{name:"Unauthorized",hash:"other"}]),/Owner access/);
+    await rpc("qp_configure",[owner,"printer",{id:printer,agentId:agent,name:"Test Epson",model:"Epson",queue:"Test_Epson",connection:"USB",enabled:true,isDefault:true,services:["document"]}]);
+    await rpc("qp_configure",[owner,"shop",{name:"QuickPrint",location:"",minimum:150,serviceFee:10,urgentFee:null}]);
+    await rpc("qp_configure",[owner,"payment_settings",{upiEnabled:true,cashEnabled:true,upiVpa:"test@bank",upiName:"Test"}]);
+    await db.query("update printers set capabilities=$1,online=false where id=$2",[{paper:["A4"],ink:["mono"],sides:["single"]},printer]);
+    const rate={printerId:"",service:"document",paper:"A4",ink:"mono",sides:"single",price:80,enabled:true};
+    await rpc("qp_configure",[owner,"pricing",rate]);
+    await rpc("qp_configure",[owner,"pricing",{...rate,printerId:printer,price:95}]);
+
+    async function draft() {
+      const checkout=(await one("insert into checkouts(shop_id) values($1) returning id",[shop])).id;
+      const file=randomUUID();
+      await rpc("qp_register_upload",[checkout,file,"document",file,"worksheet.pdf","application/pdf",250]);
+      await db.query("update uploads set pages=4 where id=$1",[file]);
+      return {checkout,files:[{id:file,pages:[1,3]}]};
+    }
+    const opts={printerId:printer,service:"document",paper:"A4",ink:"mono",sides:"single",speed:"standard",copies:2};
+    const first=await draft();
+    const quote=await rpc("qp_quote",[first.checkout,opts,JSON.stringify(first.files)]);
+    assert.equal(quote.total,390);
+    assert.equal(quote.printedPages,4);
+    await assert.rejects(rpc("qp_quote",[first.checkout,{...opts,paper:"A3"},JSON.stringify(first.files)]),/unavailable/);
+    await assert.rejects(rpc("qp_submit",[first.checkout,opts,JSON.stringify(first.files),1,"upi","TESTREF123",null]),/Pricing changed/);
+    const receipt=await rpc("qp_submit",[first.checkout,opts,JSON.stringify(first.files),390,"upi","TESTREF123",null]);
+    const order=await one("select id,status,amount from orders where reference=$1",[receipt.reference]);
+    const pay=await one("select id,status from payments where order_id=$1",[order.id]);
+    assert.equal(pay.status,"pending_verification");
+    assert.equal(order.status,"awaiting_approval");
+    assert.deepEqual(await rpc("qp_submit",[first.checkout,opts,JSON.stringify(first.files),390,"upi","TESTREF123",null]),receipt);
+
+    const second=await draft();
+    await assert.rejects(rpc("qp_submit",[second.checkout,opts,JSON.stringify(second.files),390,"upi","TESTREF123",null]),/already been submitted/);
+    const cash=await rpc("qp_submit",[second.checkout,opts,JSON.stringify(second.files),390,"cash",null,null]);
+    const cashOrder=(await one("select id from orders where reference=$1",[cash.reference])).id;
+    const cashPay=await one("select id,status from payments where order_id=$1",[cashOrder]);
+    assert.equal(cashPay.status,"cash_pending");
+    await rpc("qp_admin_payment",[owner,cashPay.id,"cash_received","Cash collected"]);
+    assert.equal((await one("select status from payments where id=$1",[cashPay.id])).status,"cash_received");
+    await rpc("qp_configure",[owner,"pricing",{...rate,printerId:printer,price:200}]);
+    assert.equal((await one("select amount from orders where id=$1",[order.id])).amount,390);
+    assert.equal(await rpc("qp_agent_claim",[agent]),null);
+    await assert.rejects(rpc("qp_admin_order",[operator,order.id,"approve",""]),/Order not found/);
+    await assert.rejects(rpc("qp_admin_order",[owner,order.id,"start",""]),/unavailable/);
+    await rpc("qp_admin_order",[owner,order.id,"approve",""]);
+    await assert.rejects(rpc("qp_admin_order",[owner,order.id,"start",""]),/Verify UPI/);
+    await rpc("qp_admin_payment",[owner,pay.id,"paid","Verified in bank"]);
+    await rpc("qp_admin_order",[owner,order.id,"start",""]);
+    assert.equal(await rpc("qp_agent_claim",[agent]),null);
+    await db.query("update printers set online=true,last_seen_at=now() where id=$1",[printer]);
+    const attempt=await rpc("qp_agent_claim",[agent]);
+    assert.deepEqual(attempt.files[0].pages,[1,3]);
+    await assert.rejects(rpc("qp_agent_event",[agent,attempt.id,randomUUID(),"dispatch",null,""]),/lease/);
+    await rpc("qp_agent_event",[agent,attempt.id,attempt.lease,"fail",null,"Preparation failed"]);
+    await rpc("qp_admin_order",[owner,order.id,"retry",""]);
+    const retry=await rpc("qp_agent_claim",[agent]);
+    assert.notEqual(retry.id,attempt.id);
+    await rpc("qp_agent_event",[agent,retry.id,retry.lease,"dispatch",null,""]);
+    assert.equal(await rpc("qp_agent_claim",[agent]),null);
+    await assert.rejects(rpc("qp_admin_order",[owner,order.id,"cancel",""]),/unavailable/);
+    await rpc("qp_agent_event",[agent,retry.id,retry.lease,"spooled",17,""]);
+    await rpc("qp_agent_event",[agent,retry.id,retry.lease,"complete",17,""]);
+    await rpc("qp_admin_order",[owner,order.id,"ready",""]);
+    await rpc("qp_admin_order",[owner,order.id,"completed",""]);
+    assert.equal((await one("select status from orders where id=$1",[order.id])).status,"completed");
+    await rpc("qp_admin_order",[owner,cashOrder,"approve",""]);
+    await rpc("qp_admin_order",[owner,cashOrder,"start",""]);
+    const interrupted=await rpc("qp_agent_claim",[agent]);
+    await rpc("qp_agent_event",[agent,interrupted.id,interrupted.lease,"dispatch",null,""]);
+    await rpc("qp_agent_event",[agent,interrupted.id,interrupted.lease,"fail",null,"Unknown CUPS result"]);
+    await assert.rejects(rpc("qp_admin_order",[owner,cashOrder,"retry",""]),/unavailable/);
+    await rpc("qp_admin_order",[owner,cashOrder,"reconcile_failed","Verified queue and paper trail"]);
+    await rpc("qp_admin_order",[owner,cashOrder,"retry",""]);
+    const totals=await rpc("qp_report",[shop,"2000-01-01","2100-01-01"]);
+    assert.equal(totals.revenue,780);
+    assert.equal(totals.failed,2);
+    assert.equal((await one("select has_table_privilege('anon','orders','select') as ok")).ok,false);
+    assert.equal((await one("select has_function_privilege('authenticated','public.qp_agent_claim(uuid)','execute') as ok")).ok,false);
+    assert.equal((await one("select count(*)::int as count from storage.buckets where not public")).count,3);
+    assert.equal(await rpc("qp_rate",["test-scope",1,300]),true);
+    assert.equal(await rpc("qp_rate",["test-scope",1,300]),false);
+    await db.exec(`
+      grant select on orders to authenticated;
+      grant usage on schema storage to authenticated;
+      grant select on storage.objects to authenticated;
+      create policy other_app_allows_read on storage.objects for select to authenticated using (true);
+      insert into storage.objects values(gen_random_uuid(),'print-documents'),(gen_random_uuid(),'other-app');
+      set role authenticated;
+    `);
+    assert.equal((await one("select count(*)::int as count from orders")).count,0);
+    assert.deepEqual((await db.query("select bucket_id from storage.objects")).rows,[{bucket_id:"other-app"}]);
+    await db.exec("reset role");
+  } finally { await db.close(); }
+});

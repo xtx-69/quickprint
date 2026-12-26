@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+.env*
+!.env.example
+.vercel/
+.DS_Store
+*.tsbuildinfo
+__pycache__/
+.venv/
+*.log
+print-agent/config.json
+supabase/.temp/
+supabase/.branches/
+next-env.d.ts

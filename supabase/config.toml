@@ -1,0 +1,5 @@
+project_id = "quickprint"
+[auth]
+enable_signup = false
+[storage]
+file_size_limit = "12MiB"
